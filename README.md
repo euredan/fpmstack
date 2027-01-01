@@ -5,8 +5,32 @@ PHP-FPM + nginx container image on Alpine.
 > **Work in progress.** This is a fork of
 > [richarvey/nginx-php-fpm](https://github.com/richarvey/nginx-php-fpm),
 > branched at upstream commit `15f577b` (2023-06-10, PHP 8.2.7).
-> No images are published yet; the upstream documentation below still
-> refers to upstream images and will be rewritten.
+> The upstream documentation below still refers to upstream images and
+> will be rewritten; options added here are in `docs/config_flags.md`.
+
+## Images
+
+`ghcr.io/euredan/fpmstack`, linux/amd64 and linux/arm64:
+
+| Tag | Meaning |
+|-----|---------|
+| `8.4` | latest build of the PHP 8.4 branch |
+| `8.4.29` | a PHP patch release; rebuilt weekly with base image and Alpine fixes |
+| `8.4-20270104` | immutable weekly snapshot |
+| `latest` | newest supported branch |
+
+Branches, their status and last build day come from `versions.yml`:
+supported branches follow php.net; frozen ones (past security EOL) are
+rebuilt with Alpine package upgrades but PHP itself is no longer patched.
+Each image is smoke-tested, scanned (Trivy, report in the Security tab),
+license-checked, published with SBOM and provenance attestations and
+signed with cosign (keyless). Verify a signature:
+
+```sh
+cosign verify ghcr.io/euredan/fpmstack:8.4 \
+  --certificate-identity-regexp '^https://github.com/euredan/fpmstack/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
 
 ## Goals
 
@@ -17,6 +41,11 @@ PHP-FPM + nginx container image on Alpine.
   are still upgraded. A frozen branch is dropped earlier if its Alpine
   release ends or a critical unfixed PHP vulnerability appears.
 - Signed commits, reproducible builds, SBOM and license checks.
+
+## Roadmap
+
+- Mirror images to Quay (`quay.io`) as a second registry.
+- Rewrite the documentation for fpmstack images and options.
 
 ## License
 

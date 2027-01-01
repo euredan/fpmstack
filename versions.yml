@@ -1,0 +1,65 @@
+# PHP branches built by CI: the single source of the build matrix.
+#
+# status:
+#   supported  listed under "Currently Supported Versions" on php.net
+#   frozen     past security EOL: PHP itself is no longer patched, Alpine
+#              packages are still upgraded (apk upgrade) at every rebuild
+#
+# ci/matrix.py derives the last build day:
+#   min(security_eol (+2 years when frozen), alpine_eol)
+# and checks that php:<version>-fpm-alpine<alpine> exists on Docker Hub.
+# Branches past their last day are skipped with a warning.
+#
+# Extension versions default to `defaults`; a branch may override them.
+# An empty xdebug means "not installed" (no release supports the branch yet).
+
+defaults:
+  composer: 2.11.4
+  redis: 6.4.0
+  mongodb: 2.6.0
+  xdebug: 3.5.3
+
+branches:
+  - php: "8.6"
+    version: 8.6.1
+    alpine: "3.25"
+    status: supported
+    security_eol: 2030-12-31
+    alpine_eol: 2028-11-01
+    xdebug: ""            # xdebug 3.5 supports PHP <= 8.5
+
+  - php: "8.5"
+    version: 8.5.14
+    alpine: "3.25"
+    status: supported
+    security_eol: 2029-12-31
+    alpine_eol: 2028-11-01
+
+  - php: "8.4"
+    version: 8.4.29
+    alpine: "3.25"
+    status: supported
+    security_eol: 2028-12-31
+    alpine_eol: 2028-11-01
+
+  - php: "8.3"
+    version: 8.3.38
+    alpine: "3.25"
+    status: supported
+    security_eol: 2027-12-31
+    alpine_eol: 2028-11-01
+
+  - php: "8.2"
+    version: 8.2.37
+    alpine: "3.25"
+    status: frozen
+    security_eol: 2026-12-31
+    alpine_eol: 2028-11-01
+
+  - php: "8.1"
+    version: 8.1.34
+    alpine: "3.22"        # last Alpine the official 8.1 images were built on
+    status: frozen
+    security_eol: 2025-12-31
+    alpine_eol: 2027-05-01
+    mongodb: 2.5.11       # mongodb 2.6 requires PHP >= 8.2

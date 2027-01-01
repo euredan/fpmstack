@@ -31,10 +31,23 @@ RUN apk add --no-cache --virtual .build-deps \
     && docker-php-ext-configure gd --with-freetype --with-jpeg --with-webp \
     && docker-php-ext-install -j"$(nproc)" \
         gd exif intl mysqli pdo_mysql pdo_pgsql pdo_sqlite pgsql soap xsl zip \
-    && export MAKEFLAGS="-j$(nproc)" \
-    && pecl install redis-${REDIS_VERSION} mongodb-${MONGODB_VERSION} \
+    # mbstring is built into the official images up to PHP 8.5, not in 8.6
+    && if ! php -m | grep -qix mbstring; then \
+         apk add --no-cache oniguruma-dev && docker-php-ext-install -j"$(nproc)" mbstring; \
+       fi \
+    # PECL extensions built from their release tarballs: PHP 8.6 images no
+    # longer ship pecl/PEAR, and this works the same for every branch.
+    && build_ext() { \
+         mkdir -p /tmp/ext && cd /tmp/ext \
+         && curl -fsSL "https://pecl.php.net/get/$1-$2.tgz" | tar -xz \
+         && cd "$1-$2" && phpize >/dev/null && ./configure --quiet \
+         && make -j"$(nproc)" >/dev/null && make install \
+         && cd / && rm -rf /tmp/ext; \
+       } \
+    && build_ext redis "${REDIS_VERSION}" \
+    && build_ext mongodb "${MONGODB_VERSION}" \
     && docker-php-ext-enable redis mongodb \
-    && if [ -n "${XDEBUG_VERSION}" ]; then pecl install xdebug-${XDEBUG_VERSION}; fi \
+    && if [ -n "${XDEBUG_VERSION}" ]; then build_ext xdebug "${XDEBUG_VERSION}"; fi \
     # shared libraries the extensions link against, as apk "so:" names
     && scanelf --needed --nobanner --format '%n#p' --recursive /usr/local/lib/php/extensions \
         | tr ',' '\n' | sort -u \
@@ -71,7 +84,9 @@ COPY --from=composer /composer /usr/bin/composer
 
 # Runtime packages only; no compilers or -dev packages end up in this image.
 # gnu-libiconv: musl iconv lacks //TRANSLIT and friends (upstream #166).
-RUN apk add --no-cache \
+# apk upgrade: frozen PHP branches keep getting Alpine package fixes this way.
+RUN apk upgrade --no-cache \
+    && apk add --no-cache \
         $(cat /usr/local/lib/php/extensions/.rundeps) \
         nginx nginx-mod-http-lua nginx-mod-devel-kit \
         supervisor bash curl git openssh-client tzdata certbot gnu-libiconv \

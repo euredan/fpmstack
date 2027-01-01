@@ -1,0 +1,7 @@
+# SSH keys allowed to sign commits and tags in this repository.
+# Verify locally:
+#   git config gpg.ssh.allowedSignersFile .github/allowed_signers
+#   git log --show-signature
+# Primary key lives on a hardware token; the backup key is kept offline.
+24544053+euredan@users.noreply.github.com namespaces="git" sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIMF6g7vJa+XG5gGYuW0O1u4/Smwbr3AVw/LjOmwIegwyAAAAD3NzaDpnaXQtc2lnbmluZw== yubikey-1
+24544053+euredan@users.noreply.github.com namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINboq6cVVWNI2AmIlOuEk4bDxOs6Ln+mGiz1gwF6KIn0 backup

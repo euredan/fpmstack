@@ -17,4 +17,7 @@ fi
 
 cd ${WEBROOT}
 git pull || exit 1
-chown -Rf nginx:nginx ${WEBROOT}
+# Same ownership rules as start.sh: leave it alone with WRITABLE_PATHS or SKIP_CHOWN
+if [ -z "$WRITABLE_PATHS" ] && [ -z "$SKIP_CHOWN" ]; then
+  chown -R nginx:nginx ${WEBROOT:-/var/www/html}
+fi

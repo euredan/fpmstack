@@ -43,6 +43,38 @@ if [ ! -z "$GIT_NAME" ]; then
  git config --global push.default simple
 fi
 
+# Ownership of the webroot (default /var/www/html).
+#   default:          everything owned by nginx (upstream behaviour)
+#   WRITABLE_PATHS:   code owned by root and read-only for PHP; only the listed
+#                     paths (space separated, relative to the webroot) are
+#                     created if missing and owned by nginx
+#   SKIP_CHOWN=1:     leave ownership alone
+fix_ownership() {
+  local root="/var/www/html" p
+  [ -n "$SKIP_CHOWN" ] && return
+  if [ -n "$WRITABLE_PATHS" ]; then
+    chown -R root:root "$root"
+    for p in $WRITABLE_PATHS; do
+      case "$p" in /*|*..*) echo "WRITABLE_PATHS: skipping unsafe path '$p'"; continue ;; esac
+      mkdir -p "$root/$p" && chown -R nginx:nginx "$root/$p"
+    done
+  else
+    chown -R nginx:nginx "$root"
+  fi
+}
+
+# git runs as root (start.sh, docker exec) in a webroot that may be owned by
+# nginx; without this git refuses the repository as "dubious ownership".
+git config --global --get-all safe.directory 2>/dev/null | grep -qx /var/www/html \
+  || git config --global --add safe.directory /var/www/html
+
+# Keep the HTTPS token in a credential store instead of the remote URL: the
+# URL ends up in .git/config inside the webroot. Refreshed on every start.
+if [ -n "$GIT_PERSONAL_TOKEN" ] && [[ "$GIT_USE_SSH" != "1" ]]; then
+ (umask 077; printf 'https://%s:%s@%s\n' "${GIT_USERNAME:-git}" "$GIT_PERSONAL_TOKEN" "${GIT_REPO%%/*}" > /root/.git-credentials)
+ git config --global credential.helper store
+fi
+
 # Dont pull code down if the .git folder exists
 if [ ! -d "/var/www/html/.git" ]; then
  # Pull down code from git for our site!
@@ -64,7 +96,7 @@ if [ ! -d "/var/www/html/.git" ]; then
     if [[ "$GIT_USE_SSH" == "1" ]]; then
       GIT_COMMAND=${GIT_COMMAND}" ${GIT_REPO}"
     else
-      GIT_COMMAND=${GIT_COMMAND}" https://${GIT_USERNAME}:${GIT_PERSONAL_TOKEN}@${GIT_REPO}"
+      GIT_COMMAND=${GIT_COMMAND}" https://${GIT_REPO}"
     fi
    fi
    ${GIT_COMMAND} /var/www/html || exit 1
@@ -73,9 +105,6 @@ if [ ! -d "/var/www/html/.git" ]; then
    fi
    if [ ! -z "$GIT_COMMIT" ]; then
      git checkout ${GIT_COMMIT} || exit 1
-   fi
-   if [ -z "$SKIP_CHOWN" ]; then
-     chown -Rf nginx.nginx /var/www/html
    fi
  fi
 fi
@@ -93,25 +122,32 @@ if [ -f /var/www/html/conf/nginx/nginx-site-ssl.conf ]; then
   cp /var/www/html/conf/nginx/nginx-site-ssl.conf /etc/nginx/sites-available/default-ssl.conf
 fi
 
-
-# Prevent config files from being filled to infinity by force of stop and restart the container
-lastlinephpconf="$(grep "." /usr/local/etc/php-fpm.conf | tail -1)"
-if [[ $lastlinephpconf == *"php_flag[display_errors]"* ]]; then
- sed -i '$ d' /usr/local/etc/php-fpm.conf
+# Site-specific snippets, included inside the server blocks of the default
+# site configs (e.g. deny rules) without copying the whole config.
+rm -f /etc/nginx/site-snippets/*.conf
+if [ -d /var/www/html/conf/nginx/snippets ]; then
+  cp /var/www/html/conf/nginx/snippets/*.conf /etc/nginx/site-snippets/ 2>/dev/null
 fi
 
-# Display PHP error's or not
-if [[ "$ERRORS" != "1" ]] ; then
- echo php_flag[display_errors] = off >> /usr/local/etc/php-fpm.d/www.conf
+# php.ini flavour: production (default) or development
+if [[ "$PHP_INI_MODE" == "development" ]]; then
+  cp /usr/local/etc/php/php.ini-development /usr/local/etc/php/php.ini
 else
- echo php_flag[display_errors] = on >> /usr/local/etc/php-fpm.d/www.conf
+  cp /usr/local/etc/php/php.ini-production /usr/local/etc/php/php.ini
 fi
+
+
+# Runtime PHP settings from env, rewritten on every start (no appending)
+runtime_ini=/usr/local/etc/php/conf.d/zz-runtime.ini
+{
+  if [[ "$ERRORS" == "1" ]]; then echo "display_errors = On"; else echo "display_errors = Off"; fi
+  if [[ "$HIDE_NGINX_HEADERS" == "0" ]]; then echo "expose_php = On"; else echo "expose_php = Off"; fi
+  echo "date.timezone = ${TZ:-Europe/London}"
+} > $runtime_ini
 
 # Display Version Details or not
 if [[ "$HIDE_NGINX_HEADERS" == "0" ]] ; then
  sed -i "s/server_tokens off;/server_tokens on;/g" /etc/nginx/nginx.conf
-else
- sed -i "s/expose_php = On/expose_php = Off/g" /usr/local/etc/php-fpm.conf
 fi
 
 # Pass real-ip to logs when behind ELB, etc
@@ -133,8 +169,6 @@ if [ -f /etc/nginx/sites-available/default-ssl.conf ]; then
  fi
 fi
 
-# Set the desired timezone
-echo date.timezone=Europe/London > /usr/local/etc/php/conf.d/timezone.ini
 
 # Display errors in docker logs
 if [ ! -z "$PHP_ERRORS_STDERR" ]; then
@@ -170,15 +204,15 @@ if [[ "$ENABLE_XDEBUG" == "1" ]] ; then
     # see if file exists
     if [ -f $XdebugFile ]; then
         # See if file contains xdebug text.
-        if grep -q xdebug.remote_enable "$XdebugFile"; then
+        if grep -q xdebug.mode "$XdebugFile"; then
             echo "Xdebug already enabled... skipping"
         else
             echo "zend_extension=$(find /usr/local/lib/php/extensions/ -name xdebug.so)" > $XdebugFile # Note, single arrow to overwrite file.
-            echo "xdebug.start_with_request=yes"  >> $XdebugFile
-            echo "xdebug.client_host=host.docker.internal" >> $XdebugFile
             echo "xdebug.mode=debug" >> $XdebugFile
-            echo "xdebug.remote_log=/tmp/xdebug.log"  >> $XdebugFile
-            echo "xdebug.remote_autostart=false "  >> $XdebugFile # I use the xdebug chrome extension instead of using autostart
+            echo "xdebug.start_with_request=yes" >> $XdebugFile
+            echo "xdebug.client_host=host.docker.internal" >> $XdebugFile
+            # no xdebug.log: with 3.5.3 on musl it makes the CLI die with SIGILL;
+            # Xdebug reports to the PHP error log instead
             # NOTE: xdebug.remote_host is not needed here if you set an environment variable in docker-compose like so `- XDEBUG_CONFIG=remote_host=192.168.111.27`.
             #       you also need to set an env var `- PHP_IDE_CONFIG=serverName=docker`
         fi
@@ -198,11 +232,8 @@ if [ ! -z "$PUID" ]; then
   deluser nginx
   addgroup -g ${PGID} nginx
   adduser -D -S -h /var/cache/nginx -s /sbin/nologin -G nginx -u ${PUID} nginx
-else
-  if [ -z "$SKIP_CHOWN" ]; then
-    chown -Rf nginx.nginx /var/www/html
-  fi
 fi
+fix_ownership
 
 # Run custom scripts
 if [[ "$RUN_SCRIPTS" == "1" ]] ; then
@@ -223,15 +254,14 @@ if [ -z "$SKIP_COMPOSER" ]; then
     # Try auto install for composer
     if [ -f "/var/www/html/composer.lock" ]; then
         if [ "$APPLICATION_ENV" == "development" ]; then
-            composer global require hirak/prestissimo
             composer install --working-dir=/var/www/html
         else
-            composer global require hirak/prestissimo
             composer install --no-dev --working-dir=/var/www/html
         fi
     fi
 fi
 
-# Start supervisord and services
-exec /usr/bin/supervisord -n -c /etc/supervisord.conf
+# Start supervisord and services. Secrets used above are not passed on to
+# nginx and php-fpm (PHP sees the rest of the environment, as before).
+exec env -u GIT_PERSONAL_TOKEN -u SSH_KEY /usr/bin/supervisord -n -c /etc/supervisord.conf
 

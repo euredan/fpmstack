@@ -71,7 +71,9 @@ COPY --from=composer /composer /usr/bin/composer
 
 # Runtime packages only; no compilers or -dev packages end up in this image.
 # gnu-libiconv: musl iconv lacks //TRANSLIT and friends (upstream #166).
-RUN apk add --no-cache \
+# apk upgrade: frozen PHP branches keep getting Alpine package fixes this way.
+RUN apk upgrade --no-cache \
+    && apk add --no-cache \
         $(cat /usr/local/lib/php/extensions/.rundeps) \
         nginx nginx-mod-http-lua nginx-mod-devel-kit \
         supervisor bash curl git openssh-client tzdata certbot gnu-libiconv \

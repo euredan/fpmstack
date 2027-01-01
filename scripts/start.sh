@@ -43,6 +43,14 @@ if [ ! -z "$GIT_NAME" ]; then
  git config --global push.default simple
 fi
 
+# Keep the HTTPS token in a credential store instead of the remote URL:
+# the URL ends up in .git/config inside the webroot. Refreshed on every
+# start, so rotating GIT_PERSONAL_TOKEN only needs a container recreate.
+if [ ! -z "$GIT_PERSONAL_TOKEN" ] && [[ "$GIT_USE_SSH" != "1" ]]; then
+ (umask 077; printf 'https://%s:%s@%s\n' "${GIT_USERNAME:-git}" "$GIT_PERSONAL_TOKEN" "${GIT_REPO%%/*}" > /root/.git-credentials)
+ git config --global credential.helper store
+fi
+
 # Dont pull code down if the .git folder exists
 if [ ! -d "/var/www/html/.git" ]; then
  # Pull down code from git for our site!
@@ -64,7 +72,7 @@ if [ ! -d "/var/www/html/.git" ]; then
     if [[ "$GIT_USE_SSH" == "1" ]]; then
       GIT_COMMAND=${GIT_COMMAND}" ${GIT_REPO}"
     else
-      GIT_COMMAND=${GIT_COMMAND}" https://${GIT_USERNAME}:${GIT_PERSONAL_TOKEN}@${GIT_REPO}"
+      GIT_COMMAND=${GIT_COMMAND}" https://${GIT_REPO}"
     fi
    fi
    ${GIT_COMMAND} /var/www/html || exit 1
@@ -223,10 +231,8 @@ if [ -z "$SKIP_COMPOSER" ]; then
     # Try auto install for composer
     if [ -f "/var/www/html/composer.lock" ]; then
         if [ "$APPLICATION_ENV" == "development" ]; then
-            composer global require hirak/prestissimo
             composer install --working-dir=/var/www/html
         else
-            composer global require hirak/prestissimo
             composer install --no-dev --working-dir=/var/www/html
         fi
     fi

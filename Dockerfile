@@ -1,4 +1,18 @@
-FROM php:8.2.7-fpm-alpine3.18
+# Transitional build: upstream 3.1.6 (PHP 8.2) moved to the last PHP 8.2
+# patch release on a supported Alpine. Used to move existing sites from the
+# legacy/7.4 image to PHP 8.2 before the main rework; the image is not
+# published.
+#
+# Deviations from upstream 3.1.6:
+# - php 8.2.37 on Alpine 3.25 (3.18 is end of life)
+# - no Alpine edge/testing repositories
+# - certbot from apk (pip into system Python is blocked by PEP 668)
+# - xdebug installed but off; enable with ENABLE_XDEBUG=1
+# - git token kept in a credential store, not in the remote URL
+# - php-fpm clear_env = yes: PHP does not see container env (git token)
+# - /xmlrpc.php denied
+# - opcache is loaded by the base image; not loaded again from php.ini
+FROM php:8.2.37-fpm-alpine3.25
 
 ENV php_conf /usr/local/etc/php-fpm.conf
 ENV fpm_conf /usr/local/etc/php-fpm.d/www.conf
@@ -9,7 +23,7 @@ ENV LUAJIT_INC=/usr/include/luajit-2.1
 
 # resolves #166
 ENV LD_PRELOAD /usr/lib/preloadable_libiconv.so php
-RUN apk add --no-cache --repository http://dl-3.alpinelinux.org/alpine/edge/community gnu-libiconv
+RUN apk add --no-cache gnu-libiconv
 
 
 # INstall nginx + lua and devel kit
@@ -17,9 +31,7 @@ RUN apk add --no-cache nginx \
     nginx-mod-http-lua \
     nginx-mod-devel-kit
 
-RUN echo @testing https://dl-cdn.alpinelinux.org/alpine/edge/testing >> /etc/apk/repositories && \
-    echo /etc/apk/respositories && \
-    apk update && apk upgrade &&\
+RUN apk update && apk upgrade &&\
     apk add --no-cache \
     bash \
     openssh-client \
@@ -30,7 +42,7 @@ RUN echo @testing https://dl-cdn.alpinelinux.org/alpine/edge/testing >> /etc/apk
     libpq \
     git \
     python3 \
-    py3-pip \
+    certbot \
     dialog \
     autoconf \
     make \
@@ -67,14 +79,12 @@ RUN apk add --no-cache --virtual .sys-deps \
       --with-freetype \
       --with-jpeg && \
     docker-php-ext-install gd && \
-     pip install --upgrade pip && \
     docker-php-ext-install pdo_mysql mysqli pdo_sqlite pgsql pdo_pgsql exif intl xsl soap zip && \
     pecl install -o -f xdebug && \
     pecl install -o -f redis && \ 
     pecl install -o -f mongodb && \
     echo "extension=redis.so" > /usr/local/etc/php/conf.d/redis.ini && \
     echo "extension=mongodb.so" > /usr/local/etc/php/conf.d/mongodb.ini && \
-    echo "zend_extension=xdebug" > /usr/local/etc/php/conf.d/xdebug.ini && \
     docker-php-source delete && \
     mkdir -p /var/www/app && \
   # Install composer and certbot
@@ -83,7 +93,6 @@ RUN apk add --no-cache --virtual .sys-deps \
     php composer-setup.php --quiet --install-dir=/usr/bin --filename=composer && \
     rm composer-setup.php &&\
   #  pip3 install -U pip && \
-    pip3 install -U certbot && \
     mkdir -p /etc/letsencrypt/webrootauth && \
     apk del gcc musl-dev linux-headers libffi-dev augeas-dev python3-dev make autoconf && \
     apk del .sys-deps
@@ -123,13 +132,12 @@ RUN echo "cgi.fix_pathinfo=0" > ${php_vars} &&\
         -e "s/;listen.owner = www-data/listen.owner = nginx/g" \
         -e "s/;listen.group = www-data/listen.group = nginx/g" \
         -e "s/listen = 127.0.0.1:9000/listen = \/var\/run\/php-fpm.sock/g" \
-        -e "s/^;clear_env = no$/clear_env = no/" \
+        -e "s/^;clear_env = no$/clear_env = yes/" \
         ${fpm_conf}
 #    ln -s /etc/php7/php.ini /etc/php7/conf.d/php.ini && \
 RUN cp /usr/local/etc/php/php.ini-development /usr/local/etc/php/php.ini && \
 	sed -i \
 	    -e "s/;opcache/opcache/g" \
-	    -e "s/;zend_extension=opcache/zend_extension=opcache/g" \
             /usr/local/etc/php/php.ini
 
 

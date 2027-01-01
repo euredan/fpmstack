@@ -13,7 +13,7 @@ SPDX-License-Identifier = "GPL-3.0-only"
 
 # Upstream files modified in this fork.
 [[annotations]]
-path = ["Dockerfile", "README.md", "conf/nginx-site.conf", "conf/nginx-site-ssl.conf"]
+path = ["Dockerfile", "README.md", "scripts/start.sh", "conf/nginx-site.conf", "conf/nginx-site-ssl.conf"]
 SPDX-FileCopyrightText = [
   "2015-2023 Ric Harvey and nginx-php-fpm contributors",
   "2027 Eugene Dimov <24544053+euredan@users.noreply.github.com>",

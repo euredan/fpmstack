@@ -12,6 +12,8 @@
 # - php-fpm clear_env = yes: PHP does not see container env (git token)
 # - /xmlrpc.php denied
 # - opcache is loaded by the base image; not loaded again from php.ini
+# - php-fpm listen address set even where the base image comments it out;
+#   pool config is checked with php-fpm -t at build time
 FROM php:8.2.37-fpm-alpine3.25
 
 ENV php_conf /usr/local/etc/php-fpm.conf
@@ -131,9 +133,11 @@ RUN echo "cgi.fix_pathinfo=0" > ${php_vars} &&\
         -e "s/;listen.mode = 0660/listen.mode = 0666/g" \
         -e "s/;listen.owner = www-data/listen.owner = nginx/g" \
         -e "s/;listen.group = www-data/listen.group = nginx/g" \
-        -e "s/listen = 127.0.0.1:9000/listen = \/var\/run\/php-fpm.sock/g" \
+        -e "s/^;\{0,1\}listen = 127.0.0.1:9000/listen = \/var\/run\/php-fpm.sock/g" \
         -e "s/^;clear_env = no$/clear_env = yes/" \
-        ${fpm_conf}
+        ${fpm_conf} && \
+    # fail the build, not the site, if the pool config is broken
+    php-fpm -t --fpm-config ${fpm_conf}
 #    ln -s /etc/php7/php.ini /etc/php7/conf.d/php.ini && \
 RUN cp /usr/local/etc/php/php.ini-development /usr/local/etc/php/php.ini && \
 	sed -i \

@@ -1,0 +1,205 @@
+# Build, test, scan and publish one image per PHP branch listed in versions.yml.
+#
+# pull_request: build both architectures, smoke tests, scans; nothing is pushed.
+# main / weekly / manual: the same, then push to GHCR, tag and sign with cosign.
+# Actions are pinned by commit SHA (Dependabot keeps them current).
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 3 * * 1"   # weekly: base image and Alpine package fixes
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/fpmstack
+  PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+  TRIVY_VERSION: v0.69.1
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: REUSE compliance
+        uses: fsfe/reuse-action@676e2d560c9a403aa252096d99fcab3e1132b0f5 # v6.0.0
+      - name: Shell syntax
+        run: bash -n scripts/start.sh scripts/pull scripts/push tests/smoke.sh
+
+  matrix:
+    runs-on: ubuntu-24.04
+    outputs:
+      branches: ${{ steps.m.outputs.branches }}
+      date: ${{ steps.m.outputs.date }}
+      created: ${{ steps.m.outputs.created }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Branches from versions.yml (checked against Docker Hub)
+        id: m
+        run: |
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet --break-system-packages pyyaml==6.0.2
+          echo "branches=$(python3 ci/matrix.py versions.yml)" >> "$GITHUB_OUTPUT"
+          echo "date=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+          echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: [lint, matrix]
+    name: php ${{ matrix.branch.php }} / ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        branch: ${{ fromJson(needs.matrix.outputs.branches) }}
+        arch: [amd64, arm64]
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    permissions:
+      contents: read
+      packages: write
+      security-events: write
+    env:
+      BUILD_ARGS: |
+        PHP_VERSION=${{ matrix.branch.version }}
+        ALPINE_VERSION=${{ matrix.branch.alpine }}
+        COMPOSER_VERSION=${{ matrix.branch.composer }}
+        REDIS_VERSION=${{ matrix.branch.redis }}
+        MONGODB_VERSION=${{ matrix.branch.mongodb }}
+        XDEBUG_VERSION=${{ matrix.branch.xdebug }}
+        VCS_REF=${{ github.sha }}
+        BUILD_DATE=${{ needs.matrix.outputs.created }}
+      CACHE_SCOPE: php${{ matrix.branch.php }}-${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build for tests
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: fpmstack:test
+          build-args: ${{ env.BUILD_ARGS }}
+          cache-from: type=gha,scope=${{ env.CACHE_SCOPE }}
+          cache-to: type=gha,mode=max,scope=${{ env.CACHE_SCOPE }}
+
+      - name: Smoke tests
+        run: tests/smoke.sh fpmstack:test "${{ matrix.branch.version }}" "${{ matrix.branch.xdebug != '' && 'yes' || 'no' }}"
+
+      - name: Vulnerability scan (report only)
+        if: matrix.arch == 'amd64'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          image-ref: fpmstack:test
+          scanners: vuln
+          format: sarif
+          output: trivy.sarif
+      - name: Upload vulnerability report
+        if: matrix.arch == 'amd64' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: trivy.sarif
+          category: php-${{ matrix.branch.php }}
+
+      - name: License scan
+        if: matrix.arch == 'amd64'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_LICENSE_FULL: "true"
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          image-ref: fpmstack:test
+          scanners: license
+          format: json
+          output: licenses.json
+      - name: License check
+        if: matrix.arch == 'amd64'
+        run: ci/licenses.py licenses.json ci/allowed-licenses.txt
+
+      - name: Log in to GHCR
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push by digest (with SBOM and provenance)
+        if: env.PUBLISH == 'true'
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          build-args: ${{ env.BUILD_ARGS }}
+          cache-from: type=gha,scope=${{ env.CACHE_SCOPE }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          sbom: true
+          provenance: mode=max
+      - name: Export digest
+        if: env.PUBLISH == 'true'
+        run: |
+          mkdir -p digests
+          digest='${{ steps.push.outputs.digest }}'
+          touch "digests/${digest#sha256:}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.PUBLISH == 'true'
+        with:
+          name: digests-${{ matrix.branch.php }}-${{ matrix.arch }}
+          path: digests/*
+          retention-days: 1
+
+  publish:
+    # runs per branch even if another branch failed to build
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    needs: [matrix, build]
+    name: publish php ${{ matrix.branch.php }}
+    strategy:
+      fail-fast: false
+      matrix:
+        branch: ${{ fromJson(needs.matrix.outputs.branches) }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write   # cosign keyless signing
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digests-${{ matrix.branch.php }}-*
+          merge-multiple: true
+          path: digests
+        continue-on-error: true
+      - name: Both architectures built?
+        run: |
+          n=$(ls digests 2>/dev/null | wc -l)
+          [ "$n" = 2 ] || { echo "::error::php ${{ matrix.branch.php }}: $n of 2 architectures built, not publishing"; exit 1; }
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Manifest list, tags, signature
+        env:
+          PHP: ${{ matrix.branch.php }}
+          VERSION: ${{ matrix.branch.version }}
+          LATEST: ${{ matrix.branch.latest }}
+          DATE: ${{ needs.matrix.outputs.date }}
+        run: |
+          tags=(-t "$IMAGE:$PHP" -t "$IMAGE:$VERSION" -t "$IMAGE:$PHP-$DATE")
+          [ "$LATEST" = true ] && tags+=(-t "$IMAGE:latest")
+          docker buildx imagetools create "${tags[@]}" $(printf "$IMAGE@sha256:%s " $(ls digests))
+          digest=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest}}' | jq -r .digest)
+          cosign sign --yes "$IMAGE@$digest"
+          {
+            echo "### php $PHP"
+            echo "\`$IMAGE:$VERSION\` (also \`$PHP\`, \`$PHP-$DATE\`$([ "$LATEST" = true ] && echo ', `latest`'))"
+            echo "digest \`$digest\`, signed with cosign (keyless)"
+          } >> "$GITHUB_STEP_SUMMARY"

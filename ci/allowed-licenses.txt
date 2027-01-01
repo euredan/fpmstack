@@ -1,0 +1,40 @@
+# Licenses allowed in the image, as reported by `trivy image --scanners license`.
+# The image is an aggregate of independent programs: copyleft licenses are fine
+# as long as their source stays available (Alpine aports, SBOM in the image).
+# A license not listed here fails CI; review it, then add it with a comment.
+# Seeded 2027-01-02 from fpmstack:main-8.2 (PHP 8.2.37, Alpine 3.25).
+
+# permissive
+0BSD
+Apache-2.0
+BSD-2-Clause
+BSD-3-Clause
+BSD-3-Clause-Clear
+BSD-4-Clause
+CC0-1.0
+ISC
+MIT
+PostgreSQL
+Public-Domain
+Zlib
+blessing            # sqlite
+bzip-2-1.0.6        # bzip2
+curl                # curl license (MIT-style)
+FTL                 # freetype
+ICU                 # icu
+IJG                 # libjpeg-turbo
+Libpng
+PSF-2.0             # python
+Python-2.0
+SSH-OpenSSH         # openssh-client
+X-11                # MIT-style
+
+# weak / strong copyleft (separate programs and shared libraries)
+MPL-2.0
+LGPL-2.1-or-later
+LGPL-3.0
+LGPL-3.0-or-later
+GPL-2.0-only
+GPL-2.0-or-later
+GPL-2.0-with-autoconf-exception
+GPL-3.0-or-later

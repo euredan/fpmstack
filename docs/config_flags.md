@@ -41,3 +41,16 @@ The following flags are a list of all the currently supported options that can b
 | SKIP_CHOWN              | Set to 1 to avoid running chown -Rf on /var/www/html                                                           |
 | SKIP_CHMOD              | Set to 1 to avoid running chmod -Rf 750 on `SCRIPTS_DIR`                                                       |
 | SKIP_COMPOSER           | Set to 1 to avoid installing composer                                                                          |
+
+### Added in fpmstack
+
+| Name            | Description |
+|-----------------|-------------|
+| WRITABLE_PATHS  | Space-separated paths relative to `/var/www/html` (e.g. `wp-content/uploads`). When set, the webroot is owned by root and read-only for PHP; only these paths are created if missing and owned by `nginx`. Absolute paths and `..` are rejected. Unset: whole webroot owned by `nginx` (upstream behaviour). `SKIP_CHOWN=1` still disables all ownership changes |
+| PHP_INI_MODE    | `production` (default) or `development`: which `php.ini-*` is used. Display of errors is still controlled by `ERRORS` |
+| TZ              | PHP `date.timezone` (default `Europe/London`, as upstream) |
+| ENABLE_XDEBUG   | Set to 1 to load Xdebug (installed but off by default) in `debug` mode with `start_with_request=yes` and `client_host=host.docker.internal` |
+
+Site-specific nginx rules: put `*.conf` files into `conf/nginx/snippets/` in the site repository. They are included inside the `server` blocks of the default configs, so a site can add rules (e.g. `location = /xmlrpc.php { deny all; }`) without replacing the whole config via `conf/nginx/nginx-site.conf`.
+
+`GIT_PERSONAL_TOKEN` is stored in `/root/.git-credentials`, not in the remote URL, and together with `SSH_KEY` is removed from the environment of nginx and php-fpm.

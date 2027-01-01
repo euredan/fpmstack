@@ -43,6 +43,10 @@ if [ ! -z "$GIT_NAME" ]; then
  git config --global push.default simple
 fi
 
+# The webroot is chowned to nginx below, while git runs as root (start.sh,
+# docker exec): allow it, or git refuses the repository as "dubious ownership".
+git config --global --add safe.directory "${WEBROOT:-/var/www/html}"
+
 # Keep the HTTPS token in a credential store instead of the remote URL:
 # the URL ends up in .git/config inside the webroot. Refreshed on every
 # start, so rotating GIT_PERSONAL_TOKEN only needs a container recreate.

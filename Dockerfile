@@ -15,6 +15,7 @@
 # - php-fpm listen address set even where the base image comments it out;
 #   pool config is checked with php-fpm -t at build time
 # - start.sh: chown user:group (busybox no longer accepts user.group)
+# - start.sh: webroot marked as git safe.directory (owned by nginx, git runs as root)
 FROM php:8.2.37-fpm-alpine3.25
 
 ENV php_conf /usr/local/etc/php-fpm.conf

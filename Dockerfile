@@ -10,6 +10,8 @@
 # - no Alpine edge repositories (gnu-libiconv comes from v3.11/community)
 # - redis, composer, pip and certbot pinned to the versions in 1.9.1
 # - git token kept in a credential store, not in the remote URL
+# - php-fpm clear_env = yes: PHP does not see container env (git token)
+# - /xmlrpc.php denied
 FROM php:7.4.5-fpm-alpine3.11
 
 ENV php_conf /usr/local/etc/php-fpm.conf
@@ -277,7 +279,7 @@ RUN echo "cgi.fix_pathinfo=0" > ${php_vars} &&\
         -e "s/;listen.owner = www-data/listen.owner = nginx/g" \
         -e "s/;listen.group = www-data/listen.group = nginx/g" \
         -e "s/listen = 127.0.0.1:9000/listen = \/var\/run\/php-fpm.sock/g" \
-        -e "s/^;clear_env = no$/clear_env = no/" \
+        -e "s/^;clear_env = no$/clear_env = yes/" \
         ${fpm_conf}
 #    ln -s /etc/php7/php.ini /etc/php7/conf.d/php.ini && \
 #    find /etc/php7/conf.d/ -name "*.ini" -exec sed -i -re 's/^(\s*)#(.*)/\1;\2/g' {} \;

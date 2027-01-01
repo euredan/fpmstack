@@ -23,7 +23,7 @@ concurrency:
 env:
   IMAGE: ghcr.io/${{ github.repository_owner }}/fpmstack
   PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
-  TRIVY_VERSION: v0.69.1
+  TRIVY_IMAGE: aquasec/trivy:0.69.1@sha256:1c78ed1ef824ab8bb05b04359d186e4c1229d0b3e67005faacb54a7d71974f73
 
 jobs:
   lint:
@@ -92,15 +92,14 @@ jobs:
       - name: Smoke tests
         run: tests/smoke.sh fpmstack:test "${{ matrix.branch.version }}" "${{ matrix.branch.xdebug != '' && 'yes' || 'no' }}"
 
+      # Trivy runs from its pinned image against the local test image.
       - name: Vulnerability scan (report only)
         if: matrix.arch == 'amd64'
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          version: ${{ env.TRIVY_VERSION }}
-          image-ref: fpmstack:test
-          scanners: vuln
-          format: sarif
-          output: trivy.sarif
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock:ro -v "$PWD:/out" \
+            "$TRIVY_IMAGE" image --quiet --scanners vuln --format sarif --output /out/trivy.sarif fpmstack:test
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock:ro \
+            "$TRIVY_IMAGE" image --quiet --scanners vuln --severity HIGH,CRITICAL --format table fpmstack:test | tail -40
       - name: Upload vulnerability report
         if: matrix.arch == 'amd64' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
@@ -108,20 +107,12 @@ jobs:
           sarif_file: trivy.sarif
           category: php-${{ matrix.branch.php }}
 
-      - name: License scan
-        if: matrix.arch == 'amd64'
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        env:
-          TRIVY_LICENSE_FULL: "true"
-        with:
-          version: ${{ env.TRIVY_VERSION }}
-          image-ref: fpmstack:test
-          scanners: license
-          format: json
-          output: licenses.json
       - name: License check
         if: matrix.arch == 'amd64'
-        run: ci/licenses.py licenses.json ci/allowed-licenses.txt
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock:ro -v "$PWD:/out" \
+            "$TRIVY_IMAGE" image --quiet --scanners license --license-full --format json --output /out/licenses.json fpmstack:test
+          ci/licenses.py licenses.json ci/allowed-licenses.txt
 
       - name: Log in to GHCR
         if: env.PUBLISH == 'true'

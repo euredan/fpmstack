@@ -1,116 +1,102 @@
-FROM php:8.2.7-fpm-alpine3.18
+# syntax=docker/dockerfile:1
+#
+# fpmstack: PHP-FPM + nginx on Alpine, one image per PHP branch.
+#
+#   docker build --build-arg PHP_VERSION=8.4.16 --build-arg ALPINE_VERSION=3.25 .
+#
+# PHP_VERSION is a full patch version of the official php:*-fpm-alpine image.
+# Extension versions are pinned; XDEBUG_VERSION may be empty for PHP branches
+# that no Xdebug release supports yet.
 
-ENV php_conf /usr/local/etc/php-fpm.conf
-ENV fpm_conf /usr/local/etc/php-fpm.d/www.conf
-ENV php_vars /usr/local/etc/php/conf.d/docker-vars.ini
+ARG PHP_VERSION=8.2.37
+ARG ALPINE_VERSION=3.25
+ARG COMPOSER_VERSION=2.11.4
 
-ENV LUAJIT_LIB=/usr/lib
-ENV LUAJIT_INC=/usr/include/luajit-2.1
+FROM composer/composer:${COMPOSER_VERSION}-bin AS composer
 
-# resolves #166
-ENV LD_PRELOAD /usr/lib/preloadable_libiconv.so php
-RUN apk add --no-cache --repository http://dl-3.alpinelinux.org/alpine/edge/community gnu-libiconv
+# ---------------------------------------------------------------------------
+# build: compile PHP extensions, record the shared libraries they need
+# ---------------------------------------------------------------------------
+FROM php:${PHP_VERSION}-fpm-alpine${ALPINE_VERSION} AS build
 
+ARG REDIS_VERSION=6.4.0
+ARG MONGODB_VERSION=2.6.0
+ARG XDEBUG_VERSION=3.5.3
 
-# INstall nginx + lua and devel kit
-RUN apk add --no-cache nginx \
-    nginx-mod-http-lua \
-    nginx-mod-devel-kit
+RUN apk add --no-cache --virtual .build-deps \
+        $PHPIZE_DEPS linux-headers \
+        freetype-dev libjpeg-turbo-dev libpng-dev libwebp-dev \
+        icu-dev libxslt-dev libxml2-dev libzip-dev \
+        postgresql-dev sqlite-dev openssl-dev \
+    && docker-php-ext-configure gd --with-freetype --with-jpeg --with-webp \
+    && docker-php-ext-install -j"$(nproc)" \
+        gd exif intl mysqli pdo_mysql pdo_pgsql pdo_sqlite pgsql soap xsl zip \
+    && export MAKEFLAGS="-j$(nproc)" \
+    && pecl install redis-${REDIS_VERSION} mongodb-${MONGODB_VERSION} \
+    && docker-php-ext-enable redis mongodb \
+    && if [ -n "${XDEBUG_VERSION}" ]; then pecl install xdebug-${XDEBUG_VERSION}; fi \
+    # shared libraries the extensions link against, as apk "so:" names
+    && scanelf --needed --nobanner --format '%n#p' --recursive /usr/local/lib/php/extensions \
+        | tr ',' '\n' | sort -u \
+        | awk 'system("[ -e /usr/local/lib/" $1 " ]") == 0 { next } { print "so:" $1 }' \
+        > /usr/local/lib/php/extensions/.rundeps
 
-RUN echo @testing https://dl-cdn.alpinelinux.org/alpine/edge/testing >> /etc/apk/repositories && \
-    echo /etc/apk/respositories && \
-    apk update && apk upgrade &&\
-    apk add --no-cache \
-    bash \
-    openssh-client \
-    wget \
-    supervisor \
-    curl \
-    libcurl \
-    libpq \
-    git \
-    python3 \
-    py3-pip \
-    dialog \
-    autoconf \
-    make \
-    libzip-dev \
-    bzip2-dev \
-    icu-dev \
-    tzdata \
-    libpng-dev \
-    libjpeg-turbo-dev \
-    freetype-dev \
-    libxslt-dev \
-    gcc 
+# ---------------------------------------------------------------------------
+# runtime
+# ---------------------------------------------------------------------------
+FROM php:${PHP_VERSION}-fpm-alpine${ALPINE_VERSION}
 
-RUN apk add --no-cache --virtual .sys-deps \
-    musl-dev \
-    linux-headers \
-    augeas-dev \
-    libmcrypt-dev \
-    python3-dev \
-    libffi-dev \
-    sqlite-dev \
-    imap-dev \
-    postgresql-dev \
-    lua-resty-core \
-    libjpeg-turbo-dev \
-    libwebp-dev \
-    zlib-dev \
-    libxpm-dev \
-    libpng \
-    libpng-dev && \
-  # Install PHP modules
-    docker-php-ext-configure gd \
-      --enable-gd \
-      --with-freetype \
-      --with-jpeg && \
-    docker-php-ext-install gd && \
-     pip install --upgrade pip && \
-    docker-php-ext-install pdo_mysql mysqli pdo_sqlite pgsql pdo_pgsql exif intl xsl soap zip && \
-    pecl install -o -f xdebug && \
-    pecl install -o -f redis && \ 
-    pecl install -o -f mongodb && \
-    echo "extension=redis.so" > /usr/local/etc/php/conf.d/redis.ini && \
-    echo "extension=mongodb.so" > /usr/local/etc/php/conf.d/mongodb.ini && \
-    echo "zend_extension=xdebug" > /usr/local/etc/php/conf.d/xdebug.ini && \
-    docker-php-source delete && \
-    mkdir -p /var/www/app && \
-  # Install composer and certbot
-    mkdir -p /var/log/supervisor && \
-    php -r "copy('https://getcomposer.org/installer', 'composer-setup.php');" && \
-    php composer-setup.php --quiet --install-dir=/usr/bin --filename=composer && \
-    rm composer-setup.php &&\
-  #  pip3 install -U pip && \
-    pip3 install -U certbot && \
-    mkdir -p /etc/letsencrypt/webrootauth && \
-    apk del gcc musl-dev linux-headers libffi-dev augeas-dev python3-dev make autoconf && \
-    apk del .sys-deps
+ARG PHP_VERSION
+ARG ALPINE_VERSION
+ARG VCS_REF=unknown
+ARG BUILD_DATE=unknown
 
-ADD conf/supervisord.conf /etc/supervisord.conf
+LABEL org.opencontainers.image.title="fpmstack" \
+      org.opencontainers.image.description="PHP-FPM + nginx on Alpine" \
+      org.opencontainers.image.source="https://github.com/euredan/fpmstack" \
+      org.opencontainers.image.licenses="GPL-3.0-only" \
+      org.opencontainers.image.version="${PHP_VERSION}" \
+      org.opencontainers.image.revision="${VCS_REF}" \
+      org.opencontainers.image.created="${BUILD_DATE}" \
+      org.opencontainers.image.base.name="docker.io/library/php:${PHP_VERSION}-fpm-alpine${ALPINE_VERSION}"
 
-# Copy our nginx config
-RUN rm -Rf /etc/nginx/nginx.conf
-ADD conf/nginx.conf /etc/nginx/nginx.conf
+ENV php_conf=/usr/local/etc/php-fpm.conf \
+    fpm_conf=/usr/local/etc/php-fpm.d/www.conf \
+    php_vars=/usr/local/etc/php/conf.d/docker-vars.ini \
+    LD_PRELOAD=/usr/lib/preloadable_libiconv.so
 
-# nginx site conf
-RUN mkdir -p /etc/nginx/sites-available/ && \
-mkdir -p /etc/nginx/sites-enabled/ && \
-mkdir -p /etc/nginx/ssl/ && \
-rm -Rf /var/www/* && \
-mkdir /var/www/html/
-ADD conf/nginx-site.conf /etc/nginx/sites-available/default.conf
-ADD conf/nginx-site-ssl.conf /etc/nginx/sites-available/default-ssl.conf
+COPY --from=build /usr/local/lib/php/extensions /usr/local/lib/php/extensions
+COPY --from=build /usr/local/etc/php/conf.d /usr/local/etc/php/conf.d
+COPY --from=composer /composer /usr/bin/composer
+
+# Runtime packages only; no compilers or -dev packages end up in this image.
+# gnu-libiconv: musl iconv lacks //TRANSLIT and friends (upstream #166).
+RUN apk add --no-cache \
+        $(cat /usr/local/lib/php/extensions/.rundeps) \
+        nginx nginx-mod-http-lua nginx-mod-devel-kit \
+        supervisor bash curl git openssh-client tzdata certbot gnu-libiconv \
+    && rm /usr/local/lib/php/extensions/.rundeps \
+    && mkdir -p /var/www/app /var/log/supervisor /etc/letsencrypt/webrootauth \
+        /etc/nginx/sites-available /etc/nginx/sites-enabled /etc/nginx/ssl \
+        /etc/nginx/site-snippets \
+    && rm -rf /var/www/* && mkdir /var/www/html
+
+COPY conf/supervisord.conf /etc/supervisord.conf
+COPY conf/nginx.conf /etc/nginx/nginx.conf
+COPY conf/nginx-site.conf /etc/nginx/sites-available/default.conf
+COPY conf/nginx-site-ssl.conf /etc/nginx/sites-available/default-ssl.conf
 RUN ln -s /etc/nginx/sites-available/default.conf /etc/nginx/sites-enabled/default.conf
 
-# tweak php-fpm config
-RUN echo "cgi.fix_pathinfo=0" > ${php_vars} &&\
-    echo "upload_max_filesize = 100M"  >> ${php_vars} &&\
-    echo "post_max_size = 100M"  >> ${php_vars} &&\
-    echo "variables_order = \"EGPCS\""  >> ${php_vars} && \
-    echo "memory_limit = 128M"  >> ${php_vars} && \
-    sed -i \
+# PHP: production ini by default (PHP_INI_MODE=development switches at start).
+# opcache is loaded by the base image. The php-fpm listen line is commented
+# out in current base images, so match it either way, then test the config.
+RUN cp /usr/local/etc/php/php.ini-production /usr/local/etc/php/php.ini \
+    && { echo "cgi.fix_pathinfo=0"; \
+         echo "upload_max_filesize = 100M"; \
+         echo "post_max_size = 100M"; \
+         echo "variables_order = \"EGPCS\""; \
+         echo "memory_limit = 128M"; } > ${php_vars} \
+    && sed -i \
         -e "s/;catch_workers_output\s*=\s*yes/catch_workers_output = yes/g" \
         -e "s/pm.max_children = 5/pm.max_children = 4/g" \
         -e "s/pm.start_servers = 2/pm.start_servers = 3/g" \
@@ -122,31 +108,19 @@ RUN echo "cgi.fix_pathinfo=0" > ${php_vars} &&\
         -e "s/;listen.mode = 0660/listen.mode = 0666/g" \
         -e "s/;listen.owner = www-data/listen.owner = nginx/g" \
         -e "s/;listen.group = www-data/listen.group = nginx/g" \
-        -e "s/listen = 127.0.0.1:9000/listen = \/var\/run\/php-fpm.sock/g" \
+        -e "s/^;\{0,1\}listen = 127.0.0.1:9000/listen = \/var\/run\/php-fpm.sock/g" \
         -e "s/^;clear_env = no$/clear_env = no/" \
-        ${fpm_conf}
-#    ln -s /etc/php7/php.ini /etc/php7/conf.d/php.ini && \
-RUN cp /usr/local/etc/php/php.ini-development /usr/local/etc/php/php.ini && \
-	sed -i \
-	    -e "s/;opcache/opcache/g" \
-	    -e "s/;zend_extension=opcache/zend_extension=opcache/g" \
-            /usr/local/etc/php/php.ini
+        ${fpm_conf} \
+    && php-fpm -t --fpm-config ${fpm_conf} \
+    && nginx -t
 
+COPY scripts/start.sh /start.sh
+COPY scripts/pull scripts/push scripts/letsencrypt-setup scripts/letsencrypt-renew /usr/bin/
+RUN chmod 755 /start.sh /usr/bin/pull /usr/bin/push /usr/bin/letsencrypt-setup /usr/bin/letsencrypt-renew
 
-# Add Scripts
-ADD scripts/start.sh /start.sh
-ADD scripts/pull /usr/bin/pull
-ADD scripts/push /usr/bin/push
-ADD scripts/letsencrypt-setup /usr/bin/letsencrypt-setup
-ADD scripts/letsencrypt-renew /usr/bin/letsencrypt-renew
-RUN chmod 755 /usr/bin/pull && chmod 755 /usr/bin/push && chmod 755 /usr/bin/letsencrypt-setup && chmod 755 /usr/bin/letsencrypt-renew && chmod 755 /start.sh
-
-# copy in code
-ADD src/ /var/www/html/
-ADD errors/ /var/www/errors
-
+COPY src/ /var/www/html/
+COPY errors/ /var/www/errors
 
 EXPOSE 443 80
-
-WORKDIR "/var/www/html"
+WORKDIR /var/www/html
 CMD ["/start.sh"]

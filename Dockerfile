@@ -14,6 +14,7 @@
 # - opcache is loaded by the base image; not loaded again from php.ini
 # - php-fpm listen address set even where the base image comments it out;
 #   pool config is checked with php-fpm -t at build time
+# - start.sh: chown user:group (busybox no longer accepts user.group)
 FROM php:8.2.37-fpm-alpine3.25
 
 ENV php_conf /usr/local/etc/php-fpm.conf

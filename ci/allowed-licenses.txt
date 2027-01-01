@@ -34,6 +34,7 @@ MPL-2.0
 LGPL-2.1-or-later
 LGPL-3.0
 LGPL-3.0-or-later
+GPL-2.0             # deprecated SPDX id; libtool ltmain.sh in /usr/local/lib/php/build (PHP 8.6 base image), build-time script
 GPL-2.0-only
 GPL-2.0-or-later
 GPL-2.0-with-autoconf-exception

@@ -31,6 +31,10 @@ RUN apk add --no-cache --virtual .build-deps \
     && docker-php-ext-configure gd --with-freetype --with-jpeg --with-webp \
     && docker-php-ext-install -j"$(nproc)" \
         gd exif intl mysqli pdo_mysql pdo_pgsql pdo_sqlite pgsql soap xsl zip \
+    # mbstring is built into the official images up to PHP 8.5, not in 8.6
+    && if ! php -m | grep -qix mbstring; then \
+         apk add --no-cache oniguruma-dev && docker-php-ext-install -j"$(nproc)" mbstring; \
+       fi \
     # PECL extensions built from their release tarballs: PHP 8.6 images no
     # longer ship pecl/PEAR, and this works the same for every branch.
     && build_ext() { \

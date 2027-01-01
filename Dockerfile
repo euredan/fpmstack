@@ -1,6 +1,16 @@
+# Transitional build: a rebuildable copy of richarvey/nginx-php-fpm:1.9.1
+# (upstream commit e0d5b45: PHP 7.4.5, Alpine 3.11, nginx 1.16.1).
+#
+# PHP 7.4 and Alpine 3.11 are end of life. This branch exists only to move
+# existing sites off the upstream image before upgrading them; it gets no
+# further updates and its image is not published.
+#
+# Deviations from upstream, all needed to build today or to match the
+# image that was actually shipped as 1.9.1:
+# - no Alpine edge repositories (gnu-libiconv comes from v3.11/community)
+# - redis, composer, pip and certbot pinned to the versions in 1.9.1
+# - git token kept in a credential store, not in the remote URL
 FROM php:7.4.5-fpm-alpine3.11
-
-LABEL maintainer="Ric Harvey <ric@ngd.io>"
 
 ENV php_conf /usr/local/etc/php-fpm.conf
 ENV fpm_conf /usr/local/etc/php-fpm.d/www.conf
@@ -15,7 +25,10 @@ ENV LUAJIT_INC=/usr/include/luajit-2.1
 
 # resolves #166
 ENV LD_PRELOAD /usr/lib/preloadable_libiconv.so php
-RUN apk add --no-cache --repository http://dl-3.alpinelinux.org/alpine/edge/community gnu-libiconv
+
+# Python packages as installed in 1.9.1 (pip freeze of a running container)
+COPY pip-constraints.txt /tmp/pip-constraints.txt
+RUN apk add --no-cache gnu-libiconv
 
 RUN GPG_KEYS=B0F4253373F8F6F510D42178520A9993A1C052F8 \
   && CONFIG="\
@@ -163,9 +176,7 @@ RUN GPG_KEYS=B0F4253373F8F6F510D42178520A9993A1C052F8 \
   && ln -sf /dev/stdout /var/log/nginx/access.log \
   && ln -sf /dev/stderr /var/log/nginx/error.log
 
-RUN echo @testing http://nl.alpinelinux.org/alpine/edge/testing >> /etc/apk/repositories && \
-    echo /etc/apk/respositories && \
-    apk update && apk upgrade &&\
+RUN apk update && apk upgrade &&\
     apk add --no-cache \
     bash \
     openssh-client \
@@ -206,7 +217,7 @@ RUN echo @testing http://nl.alpinelinux.org/alpine/edge/testing >> /etc/apk/repo
     #docker-php-ext-install pdo_mysql pdo_sqlite mysqli mcrypt gd exif intl xsl json soap dom zip opcache && \
     docker-php-ext-install iconv pdo_mysql pdo_sqlite pgsql pdo_pgsql mysqli gd exif intl xsl json soap dom zip opcache && \
     pecl install xdebug-2.9.2 && \
-    pecl install -o -f redis && \
+    pecl install redis-5.2.1 && \
     echo "extension=redis.so" > /usr/local/etc/php/conf.d/redis.ini && \
     docker-php-source delete && \
     mkdir -p /etc/nginx && \
@@ -214,10 +225,11 @@ RUN echo @testing http://nl.alpinelinux.org/alpine/edge/testing >> /etc/apk/repo
     mkdir -p /run/nginx && \
     mkdir -p /var/log/supervisor && \
     php -r "copy('https://getcomposer.org/installer', 'composer-setup.php');" && \
-    php composer-setup.php --quiet --install-dir=/usr/bin --filename=composer && \
+    php composer-setup.php --quiet --version=1.10.5 --install-dir=/usr/bin --filename=composer && \
     rm composer-setup.php && \
-    pip3 install -U pip && \
-    pip3 install -U certbot && \
+    pip3 install pip==20.0.2 && \
+    pip3 install -c /tmp/pip-constraints.txt certbot==1.3.0 && \
+    rm /tmp/pip-constraints.txt && \
     mkdir -p /etc/letsencrypt/webrootauth && \
     apk del gcc musl-dev linux-headers libffi-dev augeas-dev python3-dev make autoconf
 #    apk del .sys-deps

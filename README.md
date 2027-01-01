@@ -1,3 +1,15 @@
+# fpmstack — legacy/7.4
+
+> **Transitional branch, no further updates.** Rebuildable copy of
+> `richarvey/nginx-php-fpm:1.9.1` (PHP 7.4.5, Alpine 3.11, nginx 1.16.1),
+> used only to move existing sites off the upstream image before upgrading
+> them. PHP 7.4 and Alpine 3.11 are end of life; the image is not published.
+> See the header of `Dockerfile` for deviations from upstream.
+
+---
+
+*Upstream documentation (commit e0d5b45):*
+
 ![pipeline status](https://gitlab.com/ric_harvey/nginx-php-fpm/badges/master/pipeline.svg)
 ![docker hub](https://img.shields.io/docker/pulls/richarvey/nginx-php-fpm.svg?style=flat-square)
 ![docker hub](https://img.shields.io/docker/stars/richarvey/nginx-php-fpm.svg?style=flat-square)

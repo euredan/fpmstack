@@ -1,3 +1,34 @@
+# fpmstack
+
+PHP-FPM + nginx container image on Alpine.
+
+> **Work in progress.** This is a fork of
+> [richarvey/nginx-php-fpm](https://github.com/richarvey/nginx-php-fpm),
+> branched at upstream commit `15f577b` (2023-06-10, PHP 8.2.7).
+> No images are published yet; the upstream documentation below still
+> refers to upstream images and will be rewritten.
+
+## Goals
+
+- Images for every PHP branch listed as
+  [currently supported](https://www.php.net/supported-versions.php).
+- After a branch reaches end of life, keep it available for up to two
+  more years as *frozen*: PHP itself is no longer patched, OS packages
+  are still upgraded. A frozen branch is dropped earlier if its Alpine
+  release ends or a critical unfixed PHP vulnerability appears.
+- Signed commits, reproducible builds, SBOM and license checks.
+
+## License
+
+GPL-3.0-only, as inherited from upstream. Per-file copyright and
+licensing follow the [REUSE](https://reuse.software) specification,
+see `REUSE.toml`. This fork is modified from the original; see the git
+history for all changes.
+
+---
+
+*Upstream documentation (as of the fork point):*
+
 ## nginx-php-fpm - [![build](https://github.com/richarvey/nginx-php-fpm/actions/workflows/build_images.yml/badge.svg)](https://github.com/richarvey/nginx-php-fpm/actions/workflows/build_images.yml) ![docker hub](https://img.shields.io/docker/pulls/richarvey/nginx-php-fpm.svg) ![docker hub](https://img.shields.io/docker/stars/richarvey/nginx-php-fpm.svg) ![Github](https://img.shields.io/github/stars/richarvey/nginx-php-fpm.svg) ![docker version](https://img.shields.io/docker/v/richarvey/nginx-php-fpm?sort=semver)
 
 ## Overview
